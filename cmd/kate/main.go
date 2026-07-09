@@ -14,16 +14,21 @@ import (
 	"runtime/debug"
 )
 
-const usage = `kate - scaffold for kate framework services
+const usage = `kate - scaffold for kate framework projects
 
 Usage:
-  kate new <module> [flags]   create a new service project
+  kate new <module> [flags]   create a new project
   kate version                print version
+
+Project archetypes (-kind):
+  service   long-running server: httpsrv/grpcsrv, profiling, pid, zero-downtime upgrade
+  cli       run-and-exit batch tool: cobra + config + deps, logs to stderr (no httpsrv)
 
 Flags of new:
   -name string   app name (default: basename of module path)
   -dir string    target directory (default: ./<app name>; must be empty or absent)
-  -grpc          include grpc server component (default false)
+  -kind string   project archetype: service | cli (default service)
+  -grpc          include grpc server component (default false; -kind service only)
   -mysql         include mysql/model component (default true; disable: -mysql=false)
   -redis         include redis component (default true; disable: -redis=false)
   -git           git init + initial commit (default true; disable: -git=false)
@@ -35,6 +40,7 @@ Environment:
 Examples:
   go run github.com/stn81/kate/cmd/kate@latest new dw-sync2
   kate new github.com/acme/logcollect -name logcollect -grpc -redis=false
+  kate new hmct-ops -kind cli -mysql=false
 `
 
 func main() {

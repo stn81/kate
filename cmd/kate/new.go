@@ -17,6 +17,8 @@ type newOptions struct {
 	appName string
 	dir     string
 	git     bool
+	// kind 是项目原型（archetype）：service | cli，决定实例化哪棵模板树。
+	kind string
 	// components: comp → enabled
 	components map[string]bool
 	// kateReplace 非空时在生成项目里 replace kate 到本地路径（CI / 本地开发用）。
@@ -84,6 +86,7 @@ func parseNewArgs(args []string) (*newOptions, error) {
 	fs := flag.NewFlagSet("new", flag.ContinueOnError)
 	name := fs.String("name", "", "app name (default: basename of module)")
 	dir := fs.String("dir", "", "target directory (default: ./<app name>)")
+	kind := fs.String("kind", defaultKind, "project archetype: service | cli")
 	grpc := fs.Bool("grpc", false, "include grpc server component")
 	mysql := fs.Bool("mysql", true, "include mysql/model component")
 	redis := fs.Bool("redis", true, "include redis component")
@@ -119,9 +122,27 @@ func parseNewArgs(args []string) (*newOptions, error) {
 	if opts.dir == "" {
 		opts.dir = "./" + opts.appName
 	}
-	opts.components["grpc"] = *grpc
-	opts.components["mysql"] = *mysql
-	opts.components["redis"] = *redis
+
+	opts.kind = *kind
+	switch opts.kind {
+	case kindService, kindCLI:
+	default:
+		return nil, fmt.Errorf("invalid -kind %q (want %s or %s)", opts.kind, kindService, kindCLI)
+	}
+	// grpc 只属于 service 原型：批处理 CLI 里内嵌常驻 gRPC 服务端不自洽。
+	if opts.kind == kindCLI && *grpc {
+		return nil, fmt.Errorf("-grpc is not available for -kind %s", kindCLI)
+	}
+	for _, comp := range validComponents(opts.kind) {
+		switch comp {
+		case "grpc":
+			opts.components[comp] = *grpc
+		case "mysql":
+			opts.components[comp] = *mysql
+		case "redis":
+			opts.components[comp] = *redis
+		}
+	}
 	opts.git = *git
 	opts.kateReplace = os.Getenv("KATE_NEW_REPLACE")
 	return opts, nil
@@ -159,15 +180,18 @@ func ensureTargetUsable(target string) error {
 }
 
 // materialize 把 embed 模板实例化到 staging：裁剪 → 锚剥除 → import 改写 → 改名落盘。
+// 用哪棵模板树由 opts.kind（原型）决定。
 func materialize(staging string, opts *newOptions, disabled map[string]bool) error {
+	root := templateRoot(opts.kind)
+	tmplModule := templateModule(opts.kind)
 	makefileAnchor := "APP  = " + templateAppName
 	buildshAnchor := "APP=" + templateAppName
 
-	return fs.WalkDir(templateFS, templateRoot, func(p string, d fs.DirEntry, err error) error {
+	return fs.WalkDir(templateFS, root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
 		}
-		rel := strings.TrimPrefix(p, templateRoot+"/")
+		rel := strings.TrimPrefix(p, root+"/")
 		if fileOwnedByDisabled(rel, disabled) {
 			return nil
 		}
@@ -184,7 +208,7 @@ func materialize(staging string, opts *newOptions, disabled map[string]bool) err
 		}
 		switch {
 		case strings.HasSuffix(rel, ".go"):
-			if content, err = rewriteImports(content, rel, opts.module, opts.appName); err != nil {
+			if content, err = rewriteImports(content, rel, tmplModule, opts.module, opts.appName); err != nil {
 				return err
 			}
 		case rel == "Makefile":
@@ -291,9 +315,18 @@ func gitInit(staging string) error {
 }
 
 func printNextSteps(target string, opts *newOptions, degraded bool) {
-	fmt.Printf("\nproject created: %s (module %s, app %s)\n", target, opts.module, opts.appName)
+	fmt.Printf("\nproject created: %s (module %s, app %s, kind %s)\n", target, opts.module, opts.appName, opts.kind)
 	if degraded {
 		fmt.Printf("\n  NOTE: dependency download was skipped, run first:\n    cd %s && go mod tidy && go mod vendor\n", target)
+	}
+	if opts.kind == kindCLI {
+		fmt.Printf(`
+next steps:
+  cd %s
+  ./scripts/build.sh dev          # 构建到 outputs/（bin/conf）
+  ./outputs/bin/%s hello          # 示例子命令，默认读 outputs/conf/%s.ini
+`, target, opts.appName, opts.appName)
+		return
 	}
 	fmt.Printf(`
 next steps:

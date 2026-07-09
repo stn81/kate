@@ -32,8 +32,9 @@ func runIn(t *testing.T, dir string, name string, args ...string) {
 	}
 }
 
-// TestNew_AllCombos 对组件 2^3 全组合真实生成 + go build/vet：
-// 锚注释裁剪的"删除后必可编译"承诺由本矩阵兜底（中间组合的悬挂引用在这里红灯）。
+// TestNew_AllCombos 对每个原型的组件全组合真实生成 + go build/vet：
+// service 2^3、cli 2^2（cli 无 grpc 组件）。锚注释裁剪的"删除后必可编译"承诺由本矩阵兜底
+// （中间组合的悬挂引用在这里红灯）。
 func TestNew_AllCombos(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy generation matrix; skipped with -short")
@@ -41,39 +42,46 @@ func TestNew_AllCombos(t *testing.T) {
 	t.Setenv("KATE_NEW_REPLACE", repoRoot(t))
 
 	bools := []bool{false, true}
-	for _, grpc := range bools {
-		for _, mysql := range bools {
-			for _, redis := range bools {
-				grpc, mysql, redis := grpc, mysql, redis
-				name := fmt.Sprintf("grpc=%v,mysql=%v,redis=%v", grpc, mysql, redis)
-				t.Run(name, func(t *testing.T) {
-					t.Parallel()
-					dir := filepath.Join(t.TempDir(), "svc")
-					// 裸 module 名与域名形态轮换覆盖（lax 校验的两种真实用法）。
-					module := "gensvc"
-					if grpc {
-						module = "example.com/gen/svc"
-					}
-					err := runNew([]string{
-						module, "-dir", dir, "-git=false",
-						fmt.Sprintf("-grpc=%v", grpc),
-						fmt.Sprintf("-mysql=%v", mysql),
-						fmt.Sprintf("-redis=%v", redis),
+	for _, kind := range validKinds() {
+		for _, grpc := range bools {
+			if grpc && kind == kindCLI {
+				continue // cli 原型不提供 grpc 组件
+			}
+			for _, mysql := range bools {
+				for _, redis := range bools {
+					kind, grpc, mysql, redis := kind, grpc, mysql, redis
+					name := fmt.Sprintf("kind=%s,grpc=%v,mysql=%v,redis=%v", kind, grpc, mysql, redis)
+					t.Run(name, func(t *testing.T) {
+						t.Parallel()
+						dir := filepath.Join(t.TempDir(), "proj")
+						// 裸 module 名与域名形态轮换覆盖（lax 校验的两种真实用法）。
+						module := "genproj"
+						if grpc {
+							module = "example.com/gen/svc"
+						}
+						args := []string{
+							module, "-dir", dir, "-git=false", "-kind", kind,
+							fmt.Sprintf("-mysql=%v", mysql),
+							fmt.Sprintf("-redis=%v", redis),
+						}
+						if kind == kindService {
+							args = append(args, fmt.Sprintf("-grpc=%v", grpc))
+						}
+						if err := runNew(args); err != nil {
+							t.Fatalf("runNew: %v", err)
+						}
+						// runNew 自身已跑 go build（硬合同）；再补 vet。
+						runIn(t, dir, "go", "vet", "./...")
+						assertCleanScaffold(t, dir, kind)
 					})
-					if err != nil {
-						t.Fatalf("runNew: %v", err)
-					}
-					// runNew 自身已跑 go build（硬合同）；再补 vet。
-					runIn(t, dir, "go", "vet", "./...")
-					assertCleanScaffold(t, dir)
-				})
+				}
 			}
 		}
 	}
 }
 
-// assertCleanScaffold 断言生成产物没有任何模板痕迹残留。
-func assertCleanScaffold(t *testing.T, dir string) {
+// assertCleanScaffold 断言生成产物没有任何模板痕迹残留，且形态符合其原型。
+func assertCleanScaffold(t *testing.T, dir, kind string) {
 	t.Helper()
 	if _, err := os.Stat(filepath.Join(dir, ".gitignore")); err != nil {
 		t.Errorf(".gitignore missing (embed dotfile rename broken): %v", err)
@@ -94,13 +102,25 @@ func assertCleanScaffold(t *testing.T, dir string) {
 		if strings.Contains(s, "kate:begin") || strings.Contains(s, "kate:end") {
 			leftovers = append(leftovers, p+": anchor")
 		}
-		if strings.Contains(s, templateModule) {
-			leftovers = append(leftovers, p+": template module path")
+		// 任一原型的模板前缀都不该出现：既查自身残留，也查跨树误引用。
+		for _, k := range validKinds() {
+			if strings.Contains(s, templateModule(k)) {
+				leftovers = append(leftovers, p+": template module path ("+k+")")
+			}
 		}
 		return nil
 	})
 	if len(leftovers) > 0 {
 		t.Errorf("template traces left in scaffold:\n%s", strings.Join(leftovers, "\n"))
+	}
+
+	// 原型形态：cli 是"跑完即退"，不该带常驻服务那一支。
+	if kind == kindCLI {
+		for _, sub := range []string{"httpsrv", "grpcsrv", "profiling"} {
+			if _, err := os.Stat(filepath.Join(dir, sub)); err == nil {
+				t.Errorf("cli scaffold must not contain %s/", sub)
+			}
+		}
 	}
 }
 
@@ -210,5 +230,106 @@ func TestParseNewArgs_FlagPositionMix(t *testing.T) {
 	}
 	if opts2.appName != "api" || opts2.module != "github.com/acme/payment-api" {
 		t.Errorf("flag-first parse wrong: %+v", opts2)
+	}
+	if opts2.kind != kindService {
+		t.Errorf("kind = %q, want %q by default (backward compatible)", opts2.kind, kindService)
+	}
+}
+
+func TestParseNewArgs_Kind(t *testing.T) {
+	opts, err := parseNewArgs([]string{"mytool", "-kind", "cli", "-mysql=false"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts.kind != kindCLI {
+		t.Errorf("kind = %q, want %q", opts.kind, kindCLI)
+	}
+	if _, ok := opts.components["grpc"]; ok {
+		t.Error("cli archetype must not carry a grpc component")
+	}
+	if opts.components["mysql"] || !opts.components["redis"] {
+		t.Errorf("components wrong: %+v", opts.components)
+	}
+
+	if _, err := parseNewArgs([]string{"mytool", "-kind", "cli", "-grpc"}); err == nil {
+		t.Error("-grpc with -kind cli must be rejected")
+	}
+	if _, err := parseNewArgs([]string{"mytool", "-kind", "bogus"}); err == nil {
+		t.Error("invalid -kind must be rejected")
+	}
+}
+
+// sharedTemplateFiles 是两棵原型树之间必须逐字节保持一致的"管道"文件。
+//
+// 复制而非抽出公共层是刻意的：模板是**参考实现**，不是 DRY 库；引入 overlay 合并
+// 只为省下这几个稳定文件，机制成本与失败模式都更大。代价用本断言兑现——把重复
+// 从隐患变成被 CI 检查的不变量。比较前归一化各自的模板 import 前缀（它天然随树不同）。
+var sharedTemplateFiles = []string{
+	"app/kateapp/cmd/cmd_version.go",
+	"config/db.go",
+	"config/redis.go",
+	"model/init.go",
+	"model/README.md",
+	"Makefile",
+	"gitignore",
+}
+
+func TestTemplateTrees_SharedFilesIdentical(t *testing.T) {
+	norm := func(kind, rel string) string {
+		t.Helper()
+		b, err := templateFS.ReadFile(templateRoot(kind) + "/" + rel)
+		if err != nil {
+			t.Fatalf("read %s/%s: %v", kind, rel, err)
+		}
+		return strings.ReplaceAll(string(b), templateModule(kind), "<TEMPLATE_MODULE>")
+	}
+	for _, rel := range sharedTemplateFiles {
+		rel := rel
+		t.Run(rel, func(t *testing.T) {
+			if svc, cli := norm(kindService, rel), norm(kindCLI, rel); svc != cli {
+				t.Errorf("%s drifted between service and cli trees", rel)
+			}
+		})
+	}
+}
+
+// TestNew_CLISmoke 最小 cli 变体的运行级烟测：
+// build.sh dev → outputs/bin/<app> hello → 退出码 0 + 预期 stdout，防"能编译但跑不起来"。
+// 组件全关：model.Init 会急切连 mysql（连不上即 Fatal），烟测不依赖任何外部实例。
+func TestNew_CLISmoke(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runtime smoke; skipped with -short")
+	}
+	t.Setenv("KATE_NEW_REPLACE", repoRoot(t))
+
+	dir := filepath.Join(t.TempDir(), "smokecli")
+	if err := runNew([]string{
+		"smokecli", "-dir", dir, "-git=false", "-kind", kindCLI,
+		"-mysql=false", "-redis=false",
+	}); err != nil {
+		t.Fatalf("runNew: %v", err)
+	}
+
+	// 构建环境显式剔除 GOROOT：验证 build.sh 的 PATH 回退分支（用户机常无 GOROOT）。
+	var buildEnv []string
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "GOROOT=") {
+			buildEnv = append(buildEnv, kv)
+		}
+	}
+	build := exec.Command("./scripts/build.sh", "dev")
+	build.Dir = dir
+	build.Env = buildEnv
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build.sh dev: %v\n%s", err, out)
+	}
+
+	// 不传 --config：默认路径 = Dir(Dir(exe))/conf/<app>.ini，依赖 outputs/bin 这层目录。
+	out, err := exec.Command(filepath.Join(dir, "outputs/bin/smokecli"), "hello").CombinedOutput()
+	if err != nil {
+		t.Fatalf("hello: %v\n%s", err, out)
+	}
+	if !strings.Contains(string(out), "hello from smokecli") {
+		t.Errorf("hello output = %q, want it to contain %q", out, "hello from smokecli")
 	}
 }

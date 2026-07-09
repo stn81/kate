@@ -2,7 +2,7 @@ package main
 
 import "embed"
 
-// templateFS 内嵌整个模板树。
+// templateFS 内嵌整个模板树（含全部原型）。
 //
 // 约束（破坏任意一条都会让脚手架静默缺文件）：
 //   - go:embed 是包目录作用域：模板必须住在本包子树内（cmd/kate/template/...）。
@@ -17,11 +17,33 @@ import "embed"
 //go:embed all:template
 var templateFS embed.FS
 
-// templateRoot 是 embed 内的模板根；生成项目 = 该子树的实例化。
-const templateRoot = "template/service"
+// 项目原型（archetype）。每个 kind 对应 template/<kind>/ 一棵**独立且在 kate 主模块内
+// 真实参与编译**的参考实现 —— 这正是模板不会腐烂的根据，也是不引入「嵌合体模板」的原因。
+//
+//	service：常驻服务（httpsrv/grpcsrv/profiling/pid/热升级）
+//	cli    ：一次性批处理，跑完即退（cobra + config + 依赖，日志走 stderr）
+const (
+	kindService = "service"
+	kindCLI     = "cli"
+)
 
-// templateModule 是模板在 kate 主模块内的真实 import 前缀，实例化时被语义改写为目标 module。
-const templateModule = "github.com/stn81/kate/cmd/kate/template/service"
+// defaultKind 保持向后兼容：不带 -kind 的老命令行行为不变。
+const defaultKind = kindService
+
+// validKinds 供 flag 校验与测试矩阵使用。
+func validKinds() []string {
+	return []string{kindService, kindCLI}
+}
+
+// templateRoot 是 embed 内该原型的模板根；生成项目 = 该子树的实例化。
+func templateRoot(kind string) string {
+	return "template/" + kind
+}
+
+// templateModule 是该原型模板在 kate 主模块内的真实 import 前缀，实例化时被语义改写为目标 module。
+func templateModule(kind string) string {
+	return "github.com/stn81/kate/cmd/kate/template/" + kind
+}
 
 // templateAppName 是模板里 app 目录与构建脚本锚定行使用的规范 app 名。
 const templateAppName = "kateapp"

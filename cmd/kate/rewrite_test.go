@@ -18,7 +18,7 @@ import (
 
 var _ = fmt.Sprint(app.GetName(), config.Main, cmd.GlobalFlags)
 `
-	got, err := rewriteImports([]byte(src), "x.go", "dw-sync2", "myapp")
+	got, err := rewriteImports([]byte(src), "x.go", templateModule(kindService), "dw-sync2", "myapp")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,8 +33,34 @@ var _ = fmt.Sprint(app.GetName(), config.Main, cmd.GlobalFlags)
 	if !strings.Contains(s, `"github.com/stn81/kate/app"`) {
 		t.Errorf("framework import damaged: %s", s)
 	}
-	if strings.Contains(s, templateModule) {
+	if strings.Contains(s, templateModule(kindService)) {
 		t.Errorf("template module path残留: %s", s)
+	}
+}
+
+// 前缀随原型派生：cli 树的 import 前缀同样必须被改写（否则生成项目会引回 kate 仓）。
+func TestRewriteImports_CLITree(t *testing.T) {
+	src := `package cmd
+
+import (
+	"fmt"
+
+	"github.com/stn81/kate/app"
+	"github.com/stn81/kate/cmd/kate/template/cli/config"
+)
+
+var _ = fmt.Sprint(app.GetName(), config.Load)
+`
+	got, err := rewriteImports([]byte(src), "x.go", templateModule(kindCLI), "mytool", "mytool")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(got)
+	if !strings.Contains(s, `"mytool/config"`) {
+		t.Errorf("cli module prefix not rewritten: %s", s)
+	}
+	if strings.Contains(s, templateModule(kindCLI)) {
+		t.Errorf("cli template module path残留: %s", s)
 	}
 }
 

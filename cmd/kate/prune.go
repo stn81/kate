@@ -18,7 +18,13 @@ var componentFiles = map[string][]string{
 }
 
 // validComponents 供 flag 校验与测试矩阵使用。
-func validComponents() []string {
+//
+// grpc 仅对 service 原型有意义：在「跑完即退」的批处理 CLI 里内嵌一个常驻 gRPC
+// 服务端并不自洽，故 cli 原型不提供该组件。
+func validComponents(kind string) []string {
+	if kind == kindCLI {
+		return []string{"mysql", "redis"}
+	}
 	return []string{"grpc", "mysql", "redis"}
 }
 
