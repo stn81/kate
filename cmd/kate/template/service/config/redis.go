@@ -25,6 +25,11 @@ func (conf *RedisConfig) SectionName() string {
 func (conf *RedisConfig) Load(section *ini.Section) error {
 	addrs := section.Key("addrs").MustString("127.0.0.1:6379")
 	conf.Addrs = strings.Split(addrs, ",")
+	// rdb.Config 一直有 DB/Username/Password 三个字段，此处不读的话它们永远是零值：
+	// 带鉴权或非 0 库的 redis 根本连不上（云上 redis 几乎都要密码）。
+	conf.DB = section.Key("db").MustInt(0)
+	conf.Username = section.Key("username").MustString("")
+	conf.Password = section.Key("password").MustString("")
 	conf.ClusterEnabled = section.Key("cluster_enabled").MustBool(true)
 	conf.RouteMode = section.Key("route_mode").MustString("master_slave_random")
 	conf.MaxRedirects = section.Key("max_redirects").MustInt(8)
