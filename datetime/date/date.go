@@ -84,6 +84,24 @@ func (dt *Date) Scan(src any) error {
 	return errors.New("invalid value, must be time.Time")
 }
 
+// MarshalText 实现 encoding.TextMarshaler，输出与 String() 一致的 yyyy-MM-dd。
+//
+// 必须显式实现以遮蔽内嵌 time.Time 提升上来的版本：提升版输出完整 RFC 3339
+// 时间戳（"2026-07-02T00:00:00+08:00"），把 Date 本不该有的时间与时区部分
+// 泄漏给一切走 TextMarshaler 反射的序列化路径（yaml / xml / 日志字段等）。
+func (dt Date) MarshalText() ([]byte, error) {
+	return []byte(dt.String()), nil
+}
+
+// UnmarshalText 实现 encoding.TextUnmarshaler，格式 yyyy-MM-dd，时区基准同 New()。
+//
+// 必须显式实现以遮蔽内嵌 time.Time 提升上来的版本：提升版只认完整 RFC 3339，
+// 对 "2026-07-02" 必定报错。踩过的真实事故：调用方以为在调 Date 的解析，实际
+// 落到提升版，解析失败被「失败=默认值」逻辑静默吞掉，日期过滤整个失效。
+func (dt *Date) UnmarshalText(data []byte) error {
+	return dt.UnmarshalBind(string(data))
+}
+
 func (dt Date) MarshalJSON() ([]byte, error) {
 	bytes := []byte(`"` + dt.String() + `"`)
 	return bytes, nil

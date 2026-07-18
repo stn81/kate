@@ -28,7 +28,10 @@ func New(year, month, day, hour, minute, second int) DateTime {
 
 func (dt *DateTime) UnmarshalBind(value string) error {
 	var err error
-	if dt.Time, err = time.Parse(time.DateTime, value); err != nil {
+	// 用 ParseInLocation + time.Local，与 New() 构造的 DateTime 保持同一时区基准
+	// （同 date.Date 的修复：time.Parse 在 layout 不含时区指示时默认返回 UTC，
+	// 非 UTC 环境下与 New()/Now() 比较会错位一个时区偏移量）。
+	if dt.Time, err = time.ParseInLocation(time.DateTime, value, time.Local); err != nil {
 		return err
 	}
 	return nil
@@ -51,6 +54,18 @@ func (dt *DateTime) Scan(src any) error {
 	return errors.New("invalid value, must be time.Time")
 }
 
+// MarshalText 实现 encoding.TextMarshaler，输出与 String() 一致的 yyyy-MM-dd HH:mm:ss。
+// 显式实现以遮蔽内嵌 time.Time 提升的版本（RFC 3339），理由同 date.Date.MarshalText。
+func (dt DateTime) MarshalText() ([]byte, error) {
+	return []byte(dt.String()), nil
+}
+
+// UnmarshalText 实现 encoding.TextUnmarshaler，格式 yyyy-MM-dd HH:mm:ss，时区基准同 New()。
+// 显式实现以遮蔽内嵌 time.Time 提升的版本（只认 RFC 3339），理由同 date.Date.UnmarshalText。
+func (dt *DateTime) UnmarshalText(data []byte) error {
+	return dt.UnmarshalBind(string(data))
+}
+
 func (dt DateTime) MarshalJSON() ([]byte, error) {
 	bytes := []byte(`"` + dt.String() + `"`)
 	return bytes, nil
@@ -64,7 +79,8 @@ func (dt *DateTime) UnmarshalJSON(data []byte) error {
 		return errors.New("DateTime.UnmarshalJSON: input is not a JSON string")
 	}
 	data = data[len(`"`) : len(data)-len(`"`)]
-	t, err := time.Parse(time.DateTime, string(data))
+	// 同 UnmarshalBind：用 ParseInLocation + time.Local 与 New() 对齐时区。
+	t, err := time.ParseInLocation(time.DateTime, string(data), time.Local)
 	if err != nil {
 		return err
 	}
