@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/stn81/kate/log"
 	"go.uber.org/zap"
 )
 
@@ -13,7 +14,7 @@ func Logging(logger *zap.Logger) Middleware {
 		f := func(ctx context.Context, w ResponseWriter, r *Request) {
 			start := time.Now()
 
-			logger.Info("request in",
+			log.GetLogger(ctx).Info("request in",
 				zap.String("remote", r.RemoteAddr),
 				zap.String("method", r.Method),
 				zap.String("url", r.RequestURI),
@@ -21,7 +22,7 @@ func Logging(logger *zap.Logger) Middleware {
 
 			h.ServeHTTP(ctx, w, r)
 
-			logger.Info("request finished",
+			log.GetLogger(ctx).Info("request finished",
 				zap.Int("status_code", w.StatusCode()),
 				zap.String("body", string(w.RawBody())),
 				zap.Int64("duration_ms", int64(time.Since(start)/time.Millisecond)))
