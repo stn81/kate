@@ -17,3 +17,9 @@ go run github.com/stn81/kate/cmd/kate@latest new github.com/acme/logcollect -grp
   CI 持续编译、测试并对组件全组合做生成验证 —— 模板不会腐烂。
 - 生成项目锁定与所用 CLI 同版本的 kate（`@v1.x.y` 生成的项目 require kate v1.x.y）。
 - 生成后：`./scripts/build.sh dev && ./outputs/bin/<app> start`
+
+## License
+
+[![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red.svg)](https://github.com/the-shop/mitnc/blob/v1.1/LICENSE)
+
+Licensed under the [MIT + No Capture License (MITNC-1.1)](https://github.com/the-shop/mitnc/blob/v1.1/LICENSE).
