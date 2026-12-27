@@ -66,11 +66,13 @@ func (s *httpService) start() {
 
 	// 生成一个http.Server对象
 	s.server = &http.Server{
-		Addr:           s.conf.Addr,
-		Handler:        router,
-		ReadTimeout:    s.conf.ReadTimeout,
-		WriteTimeout:   s.conf.WriteTimeout,
-		MaxHeaderBytes: s.conf.MaxHeaderBytes,
+		Addr:              s.conf.Addr,
+		Handler:           router,
+		ReadHeaderTimeout: s.conf.ReadHeaderTimeout,
+		ReadTimeout:       s.conf.ReadTimeout,
+		WriteTimeout:      s.conf.WriteTimeout,
+		IdleTimeout:       s.conf.IdleTimeout,
+		MaxHeaderBytes:    s.conf.MaxHeaderBytes,
 	}
 
 	if s.listener, err = s.upgrader.Listen("tcp", s.conf.Addr); err != nil {
